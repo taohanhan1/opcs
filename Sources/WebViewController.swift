@@ -12,6 +12,9 @@ final class WebViewController: UIViewController {
     private var progressBar: UIProgressView!
     private var progressObservation: NSKeyValueObservation?
 
+    /// 首次加载时的骨架，避免白屏
+    private var splash: UIView?
+
     /// 站内域名白名单：命中则留在 App 内，其余交给系统浏览器
     private let internalHosts: Set<String> = ["xy.yihaiyun.cn", "192.168.1.14"]
 
@@ -19,10 +22,13 @@ final class WebViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = UIColor(red: 0.97, green: 0.97, blue: 0.99, alpha: 1)
+        overrideUserInterfaceStyle = .light          // 网页是浅色，强制一致，避免深色下文字发灰
         setupWebView()
         setupProgressBar()
         setupRefresh()
+        setupKeyboard()
+        showSplash()
         loadHome()
     }
 
@@ -38,7 +44,7 @@ final class WebViewController: UIViewController {
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
 
         // 让网页识别出跑在壳里，方便做样式微调
-        config.applicationNameForUserAgent = "XianYuAssistantIOS/1.0"
+        config.applicationNameForUserAgent = "XianYuAssistantIOS/1.1"
 
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
@@ -47,22 +53,25 @@ final class WebViewController: UIViewController {
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.translatesAutoresizingMaskIntoConstraints = false
         web.isOpaque = false
-        web.backgroundColor = .systemBackground
-        web.scrollView.backgroundColor = .systemBackground
+        web.backgroundColor = UIColor(red: 0.97, green: 0.97, blue: 0.99, alpha: 1)
+        web.scrollView.backgroundColor = web.backgroundColor
 
         view.addSubview(web)
+
+        // 约束到安全区：顶部避开灵动岛/状态栏，底部避开 Home 指示条
+        let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            web.topAnchor.constraint(equalTo: view.topAnchor),
+            web.topAnchor.constraint(equalTo: safe.topAnchor),
             web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            web.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            web.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
         ])
         self.webView = web
     }
 
     private func setupProgressBar() {
         let bar = UIProgressView(progressViewStyle: .bar)
-        bar.progressTintColor = UIColor(red: 0.05, green: 0.52, blue: 1.0, alpha: 1)
+        bar.progressTintColor = UIColor(red: 0.23, green: 0.55, blue: 1.0, alpha: 1)
         bar.trackTintColor = .clear
         bar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bar)
@@ -73,12 +82,13 @@ final class WebViewController: UIViewController {
             bar.heightAnchor.constraint(equalToConstant: 2)
         ])
         progressBar = bar
+        progressBar.isHidden = true
 
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] web, _ in
             guard let self = self else { return }
             let p = Float(web.estimatedProgress)
-            self.progressBar.setProgress(p, animated: true)
             self.progressBar.isHidden = p >= 1.0
+            self.progressBar.setProgress(p, animated: true)
         }
     }
 
@@ -86,6 +96,89 @@ final class WebViewController: UIViewController {
         refreshControl.tintColor = .secondaryLabel
         refreshControl.addTarget(self, action: #selector(onRefresh), for: .valueChanged)
         webView.scrollView.refreshControl = refreshControl
+    }
+
+    /// 键盘弹出时把网页底部让出来，否则输入框会被挡住
+    private func setupKeyboard() {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(keyboardWillChange(_:)),
+                           name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        center.addObserver(self, selector: #selector(keyboardWillHide),
+                           name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    @objc private func keyboardWillChange(_ note: Notification) {
+        guard let info = note.userInfo,
+              let end = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
+              let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double
+        else { return }
+
+        let overlap = max(0, view.bounds.maxY - view.convert(end, from: nil).minY - view.safeAreaInsets.bottom)
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut]) {
+            self.webView.scrollView.contentInset.bottom = overlap
+            self.webView.scrollView.verticalScrollIndicatorInsets.bottom = overlap
+        }
+    }
+
+    @objc private func keyboardWillHide() {
+        UIView.animate(withDuration: 0.25) {
+            self.webView.scrollView.contentInset.bottom = 0
+            self.webView.scrollView.verticalScrollIndicatorInsets.bottom = 0
+        }
+    }
+
+    // MARK: - 骨架 / 加载态
+
+    private func showSplash() {
+        let holder = UIView()
+        holder.backgroundColor = UIColor(red: 0.97, green: 0.97, blue: 0.99, alpha: 1)
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(holder)
+
+        let icon = UIImageView(image: UIImage(systemName: "bubble.left.and.bubble.right.fill"))
+        icon.tintColor = UIColor(red: 0.23, green: 0.55, blue: 1.0, alpha: 1)
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        let title = UILabel()
+        title.text = "闲鱼助手"
+        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        title.textColor = UIColor(white: 0.25, alpha: 1)
+
+        let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.color = UIColor(white: 0.6, alpha: 1)
+        spinner.startAnimating()
+
+        let stack = UIStackView(arrangedSubviews: [icon, title, spinner])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 16
+        stack.setCustomSpacing(10, after: icon)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            holder.topAnchor.constraint(equalTo: view.topAnchor),
+            holder.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            holder.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            holder.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            icon.widthAnchor.constraint(equalToConstant: 56),
+            icon.heightAnchor.constraint(equalToConstant: 56),
+            stack.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: holder.centerYAnchor, constant: -40)
+        ])
+
+        holder.alpha = 1
+        splash = holder
+    }
+
+    private func hideSplash() {
+        guard let s = splash else { return }
+        UIView.animate(withDuration: 0.28, animations: { s.alpha = 0 }) { _ in
+            s.removeFromSuperview()
+        }
+        splash = nil
     }
 
     // MARK: - 动作
@@ -96,7 +189,7 @@ final class WebViewController: UIViewController {
     }
 
     @objc private func onRefresh() {
-        if webView.url == nil {
+        if webView.url == nil || webView.url?.absoluteString.hasPrefix("about:") == true {
             loadHome()
         } else {
             webView.reload()
@@ -106,6 +199,10 @@ final class WebViewController: UIViewController {
     private func isInternal(_ url: URL) -> Bool {
         guard let host = url.host else { return false }
         return internalHosts.contains(host)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 }
 
@@ -138,10 +235,12 @@ extension WebViewController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         refreshControl.endRefreshing()
         progressBar.isHidden = true
+        hideSplash()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         refreshControl.endRefreshing()
+        hideSplash()
     }
 
     func webView(_ webView: WKWebView,
@@ -149,14 +248,33 @@ extension WebViewController: WKNavigationDelegate {
                  withError error: Error) {
         refreshControl.endRefreshing()
         let ns = error as NSError
-        // 断网时给个可点的兜底，而不是白屏
         guard ns.code != NSURLErrorCancelled else { return }
+        hideSplash()
+        loadErrorPage()
+    }
+
+    /// 断网兜底：给个能点的重试，而不是白屏
+    private func loadErrorPage() {
         let html = """
-        <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-        <style>body{font-family:-apple-system;display:flex;flex-direction:column;
-        align-items:center;justify-content:center;height:100vh;margin:0;color:#666}
-        h3{font-weight:600;color:#333}p{font-size:14px}</style></head>
-        <body><h3>连不上服务器</h3><p>检查网络后下拉刷新</p></body></html>
+        <!doctype html><html><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+        <style>
+          html,body{height:100%;margin:0}
+          body{display:flex;flex-direction:column;align-items:center;justify-content:center;
+               font-family:-apple-system,"PingFang SC";background:#f7f7fb;color:#333;
+               -webkit-user-select:none;gap:14px}
+          .ico{font-size:44px;line-height:1}
+          h3{margin:0;font-size:17px;font-weight:600}
+          p{margin:0;font-size:14px;color:#888}
+          a{margin-top:10px;padding:11px 34px;border-radius:22px;background:#3b8cff;color:#fff;
+            text-decoration:none;font-size:15px;font-weight:500}
+        </style></head>
+        <body>
+          <div class="ico">📡</div>
+          <h3>连不上服务器</h3>
+          <p>请检查网络后重试</p>
+          <a href="\(kHomeURL)">重新加载</a>
+        </body></html>
         """
         webView.loadHTMLString(html, baseURL: nil)
     }
@@ -203,7 +321,7 @@ extension WebViewController: WKUIDelegate {
         present(picker, animated: true)
     }
 
-    /// 网页用 window.alert / confirm 时，系统会自动处理；这里只兜底 target=_blank
+    /// 网页用 window.alert / confirm 时系统会自动处理；这里兜底 target=_blank
     func webView(_ webView: WKWebView,
                  createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction,

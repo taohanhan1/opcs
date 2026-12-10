@@ -1,0 +1,5 @@
+﻿*.zip
+build/
+DerivedData/
+.DS_Store
+_mkicon.py
