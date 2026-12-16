@@ -3,7 +3,7 @@ import WebKit
 import ObjectiveC
 
 /// 网页版地址。换域名只改这里。
-private let kHomeURL = "https://xy.yihaiyun.cn/messages"
+private let kHomeURL = "https://xy.yihaiyun.cn/"
 
 final class WebViewController: UIViewController {
 
