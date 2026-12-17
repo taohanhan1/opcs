@@ -285,6 +285,7 @@ extension WebViewController: WKNavigationDelegate {
 extension WebViewController: WKUIDelegate {
 
     /// 处理 <input type="file">，网页里的「图片」「截图」按钮会走到这里
+    @available(iOS 18.4, *)
     func webView(_ webView: WKWebView,
                  runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo,
