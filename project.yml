@@ -20,8 +20,8 @@ targets:
         CFBundleDisplayName: 闲鱼助手
         CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
         CFBundleName: XianYuAssistant
-        CFBundleShortVersionString: "1.1.0"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "1.1.1"
+        CFBundleVersion: "3"
         CFBundlePackageType: APPL
         UILaunchScreen: {}
         UIApplicationSceneManifest:
